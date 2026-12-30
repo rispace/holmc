@@ -54,7 +54,7 @@ formula `x @ (precision / scale**2) - linear_term / scale` works for a vector
 and for a batch because the precision is symmetric. Computing the gradient
 needs no posterior covariance.
 
-The three-observation exercise gives $Q=\operatorname{diag}(4,3)$, $b=(3,4)$
+The three-observation exercise gives $Q=\\operatorname{diag}(4,3)$, $b=(3,4)$
 and $s=2$. Use these values to check the first implementation.
 
 | Scaled position | Expected gradient |

@@ -8,6 +8,7 @@ version = "0.2.0.dev0"
 description = "Bayesian regression with higher-order Langevin Monte Carlo"
 readme = "README.md"
 requires-python = ">=3.10"
+dependencies = ["numpy","scipy"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/holmc"]

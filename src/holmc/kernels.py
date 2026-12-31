@@ -1,6 +1,41 @@
+"""Public single-step Langevin updates for custom simulation loops."""
+
+from copy import deepcopy
+
 import numpy as np
 
-from ._transitions import make_kernel
+from ._transitions import Kernel
+from ._transitions import make_kernel as _make_kernel
+from ._validation import dynamics, positive
+
+__all__ = [
+    "Kernel",
+    "make_holmc3_step",
+    "make_holmc4_step",
+    "make_kernel",
+    "make_klmc_step",
+    "ula_step",
+]
+
+
+def make_kernel(order, step_size, friction=None) -> Kernel:
+    """Prepare a fixed-step transition for order 1, 2, 3 or 4.
+
+    Friction defaults to 2 for order 2 and 1 for orders 3 and 4.
+    Omit friction for order 1. Bind a scaled gradient with
+    `advance = kernel.bind_gradient(gradient)`. Each call to
+    `advance(state, normal)` takes two arrays of shape (order, dimension)
+    and returns the new state. The first row holds the scaled position.
+    Supply fresh independent standard normals in every entry of normal.
+
+    For a Gaussian target, kernel.modes(values) returns the mean transitions
+    in the scaled precision eigenbasis. The innovation covariance for each
+    coordinate is kernel.noise @ kernel.noise.T.
+    """
+    order, friction = dynamics(order, friction)
+    step_size = positive(step_size, "step_size")
+    # Each caller owns the returned arrays. The sampler's cached factors stay private.
+    return deepcopy(_make_kernel(order, step_size, 1.0 if friction is None else friction))
 
 
 def ula_step(position, gradient, step_size, noise):
@@ -52,7 +87,6 @@ def _make_holmc_step(order, step_size, friction):
     if not np.isfinite(friction) or friction <= 0:
         raise ValueError("friction must be positive and finite.")
 
-    # The same matrices drive the exact Gaussian diagnostic and the public sampler.
     kernel = make_kernel(order, step_size, friction)
 
     def step(state, gradient, noise):

@@ -1,6 +1,6 @@
 # Model and sampler guide
 
-[Quickstart](../README.md) · [Experiment settings](experiments.md)
+[Quickstart](../README.md)
 
 ## Data and parameters
 
@@ -28,7 +28,7 @@ independent child streams for multiple chains.
 The linear bound is $L=\lambda_{\max}(Q)$. Logistic regression uses
 $L=\tau^{-2}+\lambda_{\max}(X^\top X)/4$. The sampler holds
 $x=\sqrt L\,\theta$ and evaluates $f(x)=\nabla U(x/\sqrt L)/\sqrt L$
-for the negative log posterior $U$. The manuscript centers at
+for the negative log posterior $U$. An equivalent centered coordinate is
 $u=x-\sqrt L\,\theta^\star$. Translating the position and the gradient
 argument by this same constant leaves every velocity unchanged. The first
 column of the transport matrix preserves the position shift, so the public
@@ -69,8 +69,44 @@ $$
 S^+=R_4S+W_{4,2}G+W_{4,3}H+D_4E.
 $$
 
-[The algorithm tests](../tests/test_paper.py) check both centered formulas,
-the closed-form force weights and the noise covariance across the paper grid.
+[The algorithm tests](../tests/test_kernels.py) check both centered formulas,
+the closed-form force weights and the noise covariance at multiple step sizes and friction values.
+
+## Single-step updates
+
+Use `holmc.kernels.make_kernel(order, step_size, friction=None)` to prepare a
+transition once. Friction defaults to 2 for order two and 1 for orders three and
+four. Omit it for ULA. Provide the gradient of the scaled negative log density.
+Orders three and four request two points at once. The function must preserve
+the shape of its input.
+
+```python
+import numpy as np
+from holmc import LogisticRegressionTarget
+from holmc.kernels import make_kernel
+
+X = np.array([[1.0, -1.0], [1.0, 0.0], [1.0, 1.0]])
+target = LogisticRegressionTarget(X, [0, 1, 1])
+kernel = make_kernel(order=3, step_size=0.2)
+step = kernel.bind_gradient(target.gradient)
+rng = np.random.default_rng(8)
+state = np.zeros((kernel.order, target.dimension))
+state[1:] = rng.standard_normal(state[1:].shape)
+draws = []
+for k in range(300):
+    state = step(state, rng.standard_normal(state.shape))
+    if k >= 100:
+        draws.append(state[0] / target.scale)
+```
+
+To start at a specified coefficient vector, set `state[0] = target.scale * theta`.
+For Gaussian targets, `kernel.modes(values)` returns the transition matrices
+for a vector of scaled precision eigenvalues. The per-coordinate innovation
+covariance is `kernel.noise @ kernel.noise.T`. These quantities let callers
+propagate moments without simulating draws. At order two the general kernel
+uses a quadrature factor and the high-level sampler uses an analytic Cholesky
+factor. Both represent the same covariance up to numerical precision. The
+choice of factor can change an individual seeded trajectory.
 
 ## Stochastic gradients
 
@@ -88,7 +124,7 @@ $$
 Both nodes in one round share a subset. Order four samples again for the
 refined pair. At a fixed point this estimate is unbiased. Its extra noise
 can change the stationary distribution. Compare smaller steps, larger batches
-and several seeds with a full-data run. The manuscript studies full gradients.
+and several seeds with a full-data run.
 
 Both models hold the design in memory and use a full Gram matrix for scaling.
 A linear full gradient costs $O(d^2)$ after setup. A logistic full gradient

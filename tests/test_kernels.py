@@ -6,9 +6,9 @@ from scipy.integrate import quad_vec, solve_ivp
 from scipy.special import expit
 
 from holmc import LinearRegressionTarget, LogisticRegressionTarget
-from holmc._transitions import make_kernel
-from holmc.experiments._common import STEPS, crossing
-from holmc.experiments.gaussian import Regression, wasserstein_curve
+from holmc.kernels import make_kernel
+
+STEPS = (0.025, 0.05, 0.1, 0.2, 0.4, 0.8)
 
 
 def free_transport(initial, gamma, h):
@@ -116,14 +116,35 @@ def test_explicit_update(p, gamma, h, linear):
     np.testing.assert_allclose(actual, expected, atol=1e-13, rtol=1e-13)
 
 
-def test_exact_gaussian_ula_and_stopping():
-    target = Regression.fit(np.ones((1, 1)), np.zeros(1), prior_variance=1)
-    grid = np.array([0, 1, 4, 8])
-    errors, bias, _ = wasserstein_curve(target, make_kernel(1, 0.5), np.zeros(1), grid)
-    stationary = 1 / 0.75
-    expected = np.abs(np.sqrt(stationary * (1 - 0.25**grid)) - 1) / np.sqrt(2)
-    np.testing.assert_allclose(errors, expected, atol=1e-14)
-    assert bias == pytest.approx((np.sqrt(stationary) - 1) / np.sqrt(2))
-    assert crossing(grid, [0.2, 0.4, 0.1, 0.1], 0.25) is None
-    assert crossing(grid, [0.2, 0.4, 0.1, 0.1], 0.25, bias=0.05) == 4
-    assert crossing(grid, [0.2, 0.4, 0.1, 0.1], 0.25, bias=0.3) is None
+@pytest.mark.parametrize("order", [1, 2, 3, 4])
+def test_public_kernel_matches_gaussian_modes(order):
+    k = make_kernel(order, 0.2)
+    values = np.array([0.25, 0.75, 1.0])
+    state, noise = np.random.default_rng(37).normal(size=(2, order, len(values)))
+    advance = k.bind_gradient(lambda x: x * values)
+    expected = np.einsum("dij,jd->id", k.modes(values), state) + k.noise @ noise
+    np.testing.assert_allclose(advance(state, noise), expected, atol=1e-14)
+
+
+@pytest.mark.parametrize("order", [1, 2, 3, 4])
+def test_public_kernel_does_not_share_cached_arrays(order):
+    k = make_kernel(order, 0.3)
+    k.noise[:] = 0.0
+    assert np.any(make_kernel(order, 0.3).noise)
+
+
+@pytest.mark.parametrize("order", [3, 4])
+def test_public_step_agrees_with_sampler(order):
+    from holmc import Langevin
+
+    target = LogisticRegressionTarget([[1.0, -1.0], [1.0, 2.0]], [0, 1])
+    sampler = Langevin(0.3, order=order, velocity_init="normal", friction=1.5)
+    rng = np.random.default_rng(17)
+    state = np.zeros((order, 2))
+    state[1:] = rng.standard_normal((order - 1, 2))
+    advance = make_kernel(order, 0.3, friction=1.5).bind_gradient(target.gradient)
+    expected = []
+    for _ in range(10):
+        state = advance(state, rng.standard_normal(state.shape))
+        expected.append(state[0] / target.scale)
+    np.testing.assert_allclose(sampler.sample(target, seed=17, draws=10), expected)

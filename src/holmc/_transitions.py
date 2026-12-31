@@ -1,4 +1,4 @@
-"""Shared Gaussian transition coefficients for sampling and paper measurements."""
+"""Transition matrices for Langevin dynamics in scaled coordinates."""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -118,7 +118,15 @@ class Kernel:
         return fourth
 
     def modes(self, eigenvalues):
-        """Mean matrix in each centered precision eigenmode, for exact diagnostics."""
+        """Return one (order, order) mean matrix per scaled Gaussian eigenvalue."""
+        eigenvalues = np.asarray(eigenvalues, dtype=float)
+        if (
+            eigenvalues.ndim != 1
+            or not eigenvalues.size
+            or not np.isfinite(eigenvalues).all()
+            or np.any(eigenvalues <= 0)
+        ):
+            raise ValueError("Expected a vector of positive, finite precision eigenvalues.")
         lam = eigenvalues[:, None, None]
         if self.order == 1:
             return 1 - self.step * lam

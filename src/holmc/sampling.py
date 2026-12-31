@@ -3,7 +3,7 @@
 import numpy as np
 
 from ._transitions import make_kernel
-from ._validation import count, positive
+from ._validation import count, dynamics, positive
 from .kernels import make_klmc_step, ula_step
 
 
@@ -24,21 +24,14 @@ class Langevin:
         Experimental stochastic gradients. Draw a fresh uniform subset without
         replacement at each gradient round. The two quadrature points share a
         subset. None or the full number of observations gives the full gradient.
-        The paper's convergence guarantees do not cover subsampling.
+        Subsampling changes the dynamics and may increase stationary bias.
     """
 
     def __init__(
         self, step_size, order=1, *, friction=None, velocity_init="zero", batch_size=None
     ):
         self.step_size = positive(step_size, "step_size")
-        self.order = count(order, "order")
-        if self.order > 4:
-            raise ValueError("order must be an integer from 1 through 4.")
-        if friction is not None and order == 1:
-            raise ValueError("ULA has no friction. Omit friction for order 1.")
-        if friction is None and order > 1:
-            friction = 2.0 if order == 2 else 1.0
-        self.friction = None if friction is None else positive(friction, "friction")
+        self.order, self.friction = dynamics(order, friction)
         if velocity_init not in ("zero", "normal"):
             raise ValueError("velocity_init must be 'zero' or 'normal'.")
         self.velocity_init = velocity_init

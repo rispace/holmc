@@ -39,3 +39,16 @@ def rows(indices, n):
     ):
         raise ValueError("indices must be a nonempty vector of valid row indices.")
     return idx
+
+
+def dynamics(order, friction):
+    """Validate the order and resolve the default velocity friction."""
+    order = count(order, "order")
+    if order > 4:
+        raise ValueError("order must be an integer from 1 through 4.")
+    if friction is not None and order == 1:
+        raise ValueError("ULA has no friction. Omit friction for order 1.")
+    if friction is None and order > 1:
+        friction = 2.0 if order == 2 else 1.0
+    friction = None if friction is None else positive(friction, "friction")
+    return order, friction

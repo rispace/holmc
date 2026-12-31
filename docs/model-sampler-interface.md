@@ -1,6 +1,6 @@
 # Model and sampler guide
 
-[Quickstart](../README.md)
+[Quickstart](quickstart.md)
 
 ## Data and parameters
 
@@ -36,7 +36,7 @@ sampler can work directly with $x$ and return $x/\sqrt L$ without a mode solve.
 
 Each state $S$ is a $P$ by $d$ matrix whose first row is position. Subsequent rows
 are velocities. Write $t_{1,2}=\eta(1\mp1/\sqrt3)/2$ and form the two rows
-$G_i=f(x+t_i v_1)$. The code in [the transition module](../src/holmc/_transitions.py)
+$G_i=f(x+t_i v_1)$. The code in [the transition module](https://github.com/rispace/holmc/blob/main/src/holmc/_transitions.py)
 constructs the transport and gradient weights with matrix exponentials. A
 16-node Gauss–Legendre integral and QR factorization give the shared noise factor
 $D_P$. At each step $E$ contains independent standard normal entries.
@@ -69,7 +69,7 @@ $$
 S^+=R_4S+W_{4,2}G+W_{4,3}H+D_4E.
 $$
 
-[The algorithm tests](../tests/test_kernels.py) check both centered formulas,
+[The algorithm tests](https://github.com/rispace/holmc/blob/main/tests/test_kernels.py) check both centered formulas,
 the closed-form force weights and the noise covariance at multiple step sizes and friction values.
 
 ## Single-step updates

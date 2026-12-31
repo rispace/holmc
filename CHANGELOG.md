@@ -1,6 +1,11 @@
 # Change log
 
-## 0.2.0.dev0 — unreleased
+## 0.2.1
+
+* Added docstrings to every module, class and function, covering parameters,
+  return values, errors and examples. The behavior of the code is unchanged.
+
+## 0.2.0
 
 * Exposed a common single-step kernel interface for orders one through four
   and verified both higher-order updates for linear and logistic regression.

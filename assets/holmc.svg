@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="630" height="164" viewBox="0 0 630 164" role="img" aria-labelledby="title desc">
+  <title id="title">HOLMC</title>
+  <desc id="desc">Four nested probability curves in blue and teal, a gold sample point, and the HOLMC wordmark.</desc>
+  <style>
+    .ink { fill: #142d4e }
+    .blue { stroke: #2356ac }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #edf5ff }
+      .blue { stroke: #699bff }
+    }
+  </style>
+  <g fill="none" stroke-width="11" stroke-linecap="round">
+    <path class="blue" d="M10 102 C43 102 37 21 84 21 C122 21 120 76 143 88"/>
+    <path stroke="#217aca" d="M21 116 C54 116 45 47 84 47 C123 47 117 116 150 116"/>
+    <path stroke="#069cae" d="M32 130 C65 130 54 73 84 73 C114 73 106 130 139 130"/>
+    <path stroke="#12b99b" d="M43 144 C76 144 61 99 84 99 C107 99 95 144 128 144"/>
+  </g>
+  <circle cx="161" cy="93" r="10" fill="#f49c32"/>
+  <g class="ink" fill-rule="evenodd">
+    <path d="M200 42 H218 V73 H251 V42 H269 V122 H251 V90 H218 V122 H200 Z"/>
+    <path d="M324 40 A42 42 0 1 1 324 124 A42 42 0 1 1 324 40 Z
+             M324 57 A23.5 25 0 1 0 324 107 A23.5 25 0 1 0 324 57 Z"/>
+    <path d="M379 42 H397 V105 H435 V122 H379 Z"/>
+    <path d="M446 122 V42 H465 L489 81 L513 42 H532 V122 H514 V72 L490 109 H488 L464 72 V122 Z"/>
+    <path d="M620 55 L607 67 C602 61 595 57 587 57 C573 57 564 68 564 82
+             C564 96 573 107 587 107 C596 107 602 103 608 96 L621 108
+             C613 118 602 124 586 124 C562 124 545 106 545 82
+             C545 58 563 40 587 40 C602 40 612 46 620 55 Z"/>
+  </g>
+</svg>

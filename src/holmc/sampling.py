@@ -8,28 +8,60 @@ from .kernels import make_klmc_step, ula_step
 
 
 class Langevin:
-    """Fixed-step sampler in scaled coordinates.
+    """Fixed-step Langevin sampler of order one to four.
+
+    The sampler works in scaled coordinates `x = target.scale * theta` and returns draws
+    of `theta`. It has no accept/reject step and does not adapt the step size, so the
+    draws carry a discretization bias that shrinks with the step size.
 
     Parameters
     ----------
     step_size : float
-        Positive integration step, held fixed throughout the chain.
-    order : int
-        1 (ULA), 2 (KLMC), 3 or 4 (HOLMC).
-    friction : float or None
-        Default 2 for KLMC and 1 for HOLMC. ULA has no friction.
-    velocity_init : {"zero", "normal"}
+        Positive integration step in scaled coordinates, held fixed throughout the chain.
+    order : int, default 1
+        1 for the unadjusted Langevin algorithm (ULA), 2 for kinetic Langevin Monte Carlo
+        (KLMC), 3 or 4 for higher-order Langevin Monte Carlo (HOLMC).
+    friction : float, optional
+        Positive friction. The default is 2 for KLMC and 1 for HOLMC. Omit it for ULA,
+        which has no friction.
+    velocity_init : {"zero", "normal"}, default "zero"
         Start with zero or independent standard Gaussian velocities.
-    batch_size : int or None
+    batch_size : int, optional
         Experimental stochastic gradients. Draw a fresh uniform subset without
         replacement at each gradient round. The two quadrature points share a
         subset. None or the full number of observations gives the full gradient.
         Subsampling changes the dynamics and may increase stationary bias.
+
+    Attributes
+    ----------
+    step_size, order, friction, velocity_init, batch_size
+        The validated settings. `friction` holds the resolved default, or None for ULA.
+
+    Raises
+    ------
+    ValueError
+        If a setting is invalid.
+
+    Notes
+    -----
+    Each step evaluates the gradient at 1, 1, 2 or 4 points for orders 1, 2, 3 or 4.
+    Compare orders by gradient evaluations as well as by iterations.
+
+    Examples
+    --------
+    >>> from holmc import Langevin, LinearRegressionTarget
+    >>> target = LinearRegressionTarget([[1, -1], [1, 1]], [-1, 1])
+    >>> sampler = Langevin(step_size=0.2, order=3)
+    >>> sampler.friction
+    1.0
+    >>> sampler.sample(target, draws=500, warmup=100, seed=7).shape
+    (500, 2)
     """
 
     def __init__(
         self, step_size, order=1, *, friction=None, velocity_init="zero", batch_size=None
     ):
+        """Validate and store the sampler settings."""
         self.step_size = positive(step_size, "step_size")
         self.order, self.friction = dynamics(order, friction)
         if velocity_init not in ("zero", "normal"):
@@ -38,6 +70,27 @@ class Langevin:
         self.batch_size = None if batch_size is None else count(batch_size, "batch_size")
 
     def _gradient(self, target, rng):
+        """Return the full gradient or a mini-batch estimator for a target.
+
+        Parameters
+        ----------
+        target : object
+            Target described in `sample`.
+        rng : numpy.random.Generator
+            Source of the random subsets. It is shared with the noise draws.
+
+        Returns
+        -------
+        callable
+            Gradient in scaled coordinates. The estimator draws a new subset per call.
+
+        Raises
+        ------
+        TypeError
+            If `batch_size` is set and the target does not support mini-batches.
+        ValueError
+            If `batch_size` exceeds the number of observations.
+        """
         size = self.batch_size
         if size is None:
             return target.gradient
@@ -54,12 +107,44 @@ class Langevin:
             return target.gradient
 
         def estimate(x):
+            """Estimate the gradient at all requested positions from one fresh subset."""
             return target.batch_gradient(x, rng.choice(n, size, replace=False))
 
         return estimate
 
     def sample(self, target, *, draws, warmup=0, seed=None, initial_position=None):
-        """Run one chain, discard warmup and return shape (draws, dimension)."""
+        """Run one chain and return its draws in the original units.
+
+        Parameters
+        ----------
+        target : object
+            Target with an integer `dimension`, a positive `scale` and a method
+            `gradient(x)`. The gradient is that of the negative log density in scaled
+            coordinates and must accept shapes `(d,)` and `(2, d)`. Mini-batches also need
+            `n_observations` and `batch_gradient(x, indices)`.
+        draws : int
+            Number of draws to keep.
+        warmup : int, default 0
+            Number of initial steps to discard. No tuning happens during warmup.
+        seed : int, numpy.random.SeedSequence or numpy.random.Generator, optional
+            Seed passed to `numpy.random.default_rng`.
+        initial_position : array_like, optional
+            Starting point of shape `(d,)` in the original units. The default is zero.
+
+        Returns
+        -------
+        numpy.ndarray
+            Draws of shape `(draws, d)`.
+
+        Raises
+        ------
+        ValueError
+            If a count, the starting point or the target metadata is invalid.
+        TypeError
+            If mini-batches are requested and the target does not support them.
+        FloatingPointError
+            If the state becomes nonfinite, usually because the step size is too large.
+        """
         draws = count(draws, "draws")
         warmup = count(warmup, "warmup", 0)
         d = count(target.dimension, "target.dimension")
@@ -104,7 +189,39 @@ class Langevin:
     def sample_chains(
         self, target, *, chains, draws, warmup=0, seed=None, initial_positions=None
     ):
-        """Run independently seeded chains. Return shape (chains, draws, dimension)."""
+        """Run several chains with independent random streams, one after another.
+
+        Parameters
+        ----------
+        target : object
+            Target described in `sample`.
+        chains : int
+            Number of chains.
+        draws : int
+            Number of draws to keep per chain.
+        warmup : int, default 0
+            Number of initial steps to discard per chain.
+        seed : int, optional
+            Seed for `numpy.random.SeedSequence`, which spawns one stream per chain. A
+            one-chain call therefore differs from `sample` with the same seed.
+        initial_positions : array_like, optional
+            Starting points of shape `(chains, d)` in the original units. By default every
+            chain starts at zero. Use dispersed starts to make R-hat informative.
+
+        Returns
+        -------
+        numpy.ndarray
+            Draws of shape `(chains, draws, d)`.
+
+        Raises
+        ------
+        ValueError
+            If a count or the array of starting points is invalid.
+        TypeError
+            If mini-batches are requested and the target does not support them.
+        FloatingPointError
+            If the state of a chain becomes nonfinite.
+        """
         chains = count(chains, "chains")
         if initial_positions is None:
             starts = [None] * chains

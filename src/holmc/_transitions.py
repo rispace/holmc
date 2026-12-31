@@ -1,4 +1,16 @@
-"""Transition matrices for Langevin dynamics in scaled coordinates."""
+"""Transition matrices for Langevin dynamics in scaled coordinates.
+
+One step of order two, three or four has the form
+
+    S_next = R S + W_1 G + W_2 H + D E,
+
+where the rows of `S` are the scaled position and the velocities, `G` and `H`
+hold gradient evaluations, and `E` holds independent standard normals. Orders two
+and three have no `H` term. This module computes `R`, `W_1`, `W_2` and `D` once per
+order, step size and friction. They do not depend on the dimension or the target.
+
+This module is private. Use `holmc.kernels` for custom loops.
+"""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -8,7 +20,32 @@ from scipy.linalg import expm
 
 
 def _noise_factor(generator, forcing, order, step, nodes):
-    """Integrate the shared noise kernel by a positive-weight Gram factorization."""
+    """Factor the covariance of the Gaussian noise added in one step.
+
+    The covariance is the integral over `[0, step]` of `k(z) k(z)^T`, where
+    `k(z)` is the last `order` entries of `expm(z * generator) @ forcing`. A
+    Gauss-Legendre rule with positive weights writes it as a Gram matrix. The QR
+    factorization of the weighted kernels avoids squaring the condition number.
+
+    Parameters
+    ----------
+    generator : numpy.ndarray
+        Square drift matrix of the linear system.
+    forcing : numpy.ndarray
+        Vector that multiplies the scalar Brownian increment.
+    order : int
+        Number of trailing entries to keep, one per position or velocity row.
+    step : float
+        Step size in scaled coordinates.
+    nodes : int
+        Number of Gauss-Legendre nodes. It must be at least `order`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Lower triangular matrix `D` of shape `(order, order)` such that `D @ D.T`
+        approximates the covariance. Diagonal entries can be negative.
+    """
     points, weights = np.polynomial.legendre.leggauss(nodes)
     columns = []
     for point, weight in zip(points, weights):
@@ -20,7 +57,38 @@ def _noise_factor(generator, forcing, order, step, nodes):
 
 
 def _split_matrices(order, step, gamma, noise_nodes):
-    """Block zero holds initial values. Each subsequent block is a splitting stage."""
+    """Build the splitting-scheme matrices for order three or four.
+
+    The scheme runs `order - 1` stages over the same time interval. Each stage takes
+    its forward velocity coupling from the previous stage, and all stages share one
+    Brownian path. Stacking the stages after a constant block of initial values gives
+    one linear system, which is solved with matrix exponentials.
+
+    Parameters
+    ----------
+    order : int
+        Order of the dynamics, 3 or 4.
+    step : float
+        Step size in scaled coordinates.
+    gamma : float
+        Friction, shared by all velocity couplings.
+    noise_nodes : int
+        Number of quadrature nodes for the noise covariance. The gradient integral
+        always uses two nodes.
+
+    Returns
+    -------
+    times : numpy.ndarray
+        The two Gauss-Legendre nodes on `[0, step]`, shape `(2,)`.
+    transport : numpy.ndarray
+        Final-stage response to the initial state without a gradient or noise,
+        shape `(order, order)`.
+    noise : numpy.ndarray
+        Noise factor of shape `(order, order)`.
+    weights : list of numpy.ndarray
+        `order - 2` matrices of shape `(order, 2)`. Each maps the gradients at the
+        two nodes to the final state, with the minus sign included.
+    """
     p = order
     drift = np.zeros((p, p))
     drift[0, 1] = 1
@@ -54,7 +122,37 @@ def _split_matrices(order, step, gamma, noise_nodes):
 
 @dataclass(frozen=True)
 class Kernel:
-    """All matrices are independent of dimension. Each state has shape (order, d)."""
+    """Precomputed matrices for one fixed-step Langevin update.
+
+    Create a kernel with `holmc.kernels.make_kernel`. The matrices do not depend on
+    the dimension `d` or on the target. States have shape `(order, d)`. Row 0 is the
+    scaled position and the other rows are velocities.
+
+    Attributes
+    ----------
+    order : int
+        Order of the dynamics, from 1 to 4.
+    step : float
+        Step size in scaled coordinates.
+    transport : numpy.ndarray
+        Matrix of shape `(order, order)` applied to the current state.
+    noise : numpy.ndarray
+        Factor `D` of shape `(order, order)`. For each coordinate the noise added
+        in one step has covariance `D @ D.T`.
+    weights : tuple of numpy.ndarray
+        Matrices applied to the gradient rows, with the minus sign included. The
+        tuple is empty for order 1. It holds one `(2, 1)` matrix for order 2, one
+        `(3, 2)` matrix for order 3 and two `(4, 2)` matrices for order 4.
+    first : numpy.ndarray or None
+        Matrix of shape `(2, order)` that maps the state to the first pair of
+        gradient points. Used by orders 3 and 4.
+    second : numpy.ndarray or None
+        Matrix of shape `(2, 4)` that gives the gradient-free part of the refined
+        pair. Used by order 4.
+    interpolation : numpy.ndarray or None
+        Matrix of shape `(2, 2)` that applies the first gradient pair to the
+        refined positions. Used by order 4.
+    """
 
     order: int
     step: float
@@ -66,24 +164,67 @@ class Kernel:
     interpolation: np.ndarray | None = None
 
     def bind(self, precision, linear):
-        """Bind the Gaussian regression force to this kernel."""
+        """Bind the affine gradient of a Gaussian target.
+
+        The gradient is `x @ precision - linear` in scaled coordinates.
+
+        Parameters
+        ----------
+        precision : numpy.ndarray
+            Symmetric scaled precision matrix of shape `(d, d)`.
+        linear : numpy.ndarray
+            Scaled linear term of shape `(d,)`.
+
+        Returns
+        -------
+        callable
+            Function `advance(state, normal)`, as described in `bind_gradient`.
+        """
 
         def gradient(x):
+            """Return the affine gradient at one position or at each position row."""
             return x @ precision - linear
 
         return self.bind_gradient(gradient)
 
     def bind_gradient(self, gradient):
-        """Accept a gradient on a vector or a batch of position rows.
+        """Bind a gradient and return a single-step update function.
 
-        The returned function takes the state and an independent standard normal
-        array of the same shape. Batched chains can be packed along the last axis.
+        Parameters
+        ----------
+        gradient : callable
+            Gradient of the negative log density in scaled coordinates. It must return
+            an array with the shape of its input. Orders 1 and 2 call it with shape
+            `(d,)`. Orders 3 and 4 call it with shape `(2, d)`, one position per row.
+
+        Returns
+        -------
+        callable
+            Function `advance(state, normal)` that returns the next state. Both arguments
+            have shape `(order, d)`, and `normal` must hold fresh independent standard
+            normals. The inputs are not modified.
+
+        Notes
+        -----
+        Each call to `advance` evaluates the gradient at 1, 1, 2 or 4 points for
+        orders 1, 2, 3 or 4. Order 4 uses two successive calls with two points each. Several
+        chains can be packed along the last axis if `gradient` handles that layout.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from holmc.kernels import make_kernel
+        >>> advance = make_kernel(order=3, step_size=0.2).bind_gradient(lambda x: x)
+        >>> state = np.zeros((3, 5))
+        >>> advance(state, np.random.default_rng(0).standard_normal((3, 5))).shape
+        (3, 5)
         """
         h, r, l = self.step, self.transport, self.noise
         if self.order == 1:
             amplitude = l[0, 0]
 
             def ula(state, normal):
+                """Take one order 1 step with one gradient evaluation."""
                 force = gradient(state[0])
                 return state - h * force + amplitude * normal
 
@@ -93,6 +234,7 @@ class Kernel:
         if self.order == 2:
 
             def kinetic(state, normal):
+                """Take one order 2 step with the gradient frozen at the current position."""
                 force = gradient(state[0])
                 return r @ state + w * force + l @ normal
 
@@ -102,6 +244,7 @@ class Kernel:
         if self.order == 3:
 
             def third(state, normal):
+                """Take one order 3 step with one pair of gradient evaluations."""
                 g1 = gradient(first @ state)
                 return r @ state + w @ g1 + l @ normal
 
@@ -110,6 +253,7 @@ class Kernel:
         second, interpolation, w2 = self.second, self.interpolation, self.weights[1]
 
         def fourth(state, normal):
+            """Take one order 4 step, using the first gradient pair to refine the second."""
             g1 = gradient(first @ state)
             positions = second @ state - interpolation @ g1
             g2 = gradient(positions)
@@ -118,7 +262,28 @@ class Kernel:
         return fourth
 
     def modes(self, eigenvalues):
-        """Return one (order, order) mean matrix per scaled Gaussian eigenvalue."""
+        """Return the mean transition matrix for each eigenvalue of a Gaussian target.
+
+        For a Gaussian target the update decouples in the eigenbasis of the precision.
+        Together with the noise covariance `noise @ noise.T`, these matrices propagate
+        exact means and covariances of the chain without simulation.
+
+        Parameters
+        ----------
+        eigenvalues : array_like
+            Vector of `m` positive eigenvalues of the scaled precision matrix.
+
+        Returns
+        -------
+        numpy.ndarray
+            Array of shape `(m, order, order)`. Entry `i` maps the centered state along
+            eigenvector `i` to its conditional mean after one step.
+
+        Raises
+        ------
+        ValueError
+            If the input is not a nonempty vector of positive, finite numbers.
+        """
         eigenvalues = np.asarray(eigenvalues, dtype=float)
         if (
             eigenvalues.ndim != 1
@@ -142,7 +307,35 @@ class Kernel:
 
 @lru_cache(maxsize=128)
 def make_kernel(order, step, gamma=1.0, noise_nodes=16):
-    """Prepare the Gaussian update. Use the same friction for all velocity couplings."""
+    """Compute and cache the update matrices for one order, step size and friction.
+
+    Parameters
+    ----------
+    order : int
+        Order of the dynamics, from 1 to 4.
+    step : float
+        Positive step size in scaled coordinates.
+    gamma : float, default 1.0
+        Positive friction, shared by all velocity couplings. Order 1 ignores it.
+    noise_nodes : int, default 16
+        Number of quadrature nodes for the noise covariance, at least `order`.
+
+    Returns
+    -------
+    Kernel
+        Kernel shared by every caller with the same arguments. Do not modify its
+        arrays. `holmc.kernels.make_kernel` returns an independent copy.
+
+    Raises
+    ------
+    ValueError
+        If an argument is outside its range.
+
+    Notes
+    -----
+    Order 2 freezes the gradient during the step and solves the remaining linear
+    system. Orders 3 and 4 use the splitting scheme with two Gauss-Legendre nodes.
+    """
     if (
         order not in (1, 2, 3, 4)
         or not np.isfinite([step, gamma]).all()

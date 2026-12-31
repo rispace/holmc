@@ -1,3 +1,5 @@
+"""Bayesian binary logistic regression with a Gaussian prior."""
+
 import numpy as np
 from scipy.special import expit
 
@@ -6,9 +8,40 @@ from .results import RegressionResult
 
 
 class LogisticRegressionTarget:
-    """Bernoulli logistic posterior with a zero-mean Gaussian prior."""
+    """Bernoulli logistic posterior with a zero-mean Gaussian prior.
+
+    Labels follow `P(y = 1) = sigmoid(X theta)`, with independent `N(0, prior_sd**2)`
+    priors on all coefficients, including any intercept.
+
+    Parameters
+    ----------
+    X : array_like
+        Design matrix of shape `(n, d)`. Add a column of ones for an intercept.
+    y : array_like
+        Labels of shape `(n,)`, encoded as 0 and 1.
+    prior_sd : float, default 1.0
+        Prior standard deviation of every coefficient.
+
+    Attributes
+    ----------
+    n_observations : int
+        Number of rows of `X`.
+    dimension : int
+        Number of columns of `X`.
+    scale : float
+        Square root of `lambda_max(X.T @ X) / 4 + 1 / prior_sd**2`, an upper bound on the
+        curvature of the negative log posterior. The sampler works with
+        `x = scale * theta`, so the scaled gradient has Lipschitz constant at most 1.
+
+    Raises
+    ------
+    ValueError
+        If the data have the wrong shape, `X` has nonfinite entries, a label is not
+        0 or 1, or `prior_sd` is not positive and finite.
+    """
 
     def __init__(self, X, y, prior_sd=1.0):
+        """Validate the data and precompute the scaled design and prior precision."""
         X = np.asarray(X, dtype=float)
         y = np.asarray(y, dtype=float)
 
@@ -33,7 +66,26 @@ class LogisticRegressionTarget:
         self._y = y.copy()
 
     def gradient(self, x):
-        """Evaluate the negative log posterior gradient in scaled coordinates."""
+        """Evaluate the negative log posterior gradient in scaled coordinates.
+
+        For the negative log posterior `U`, this returns `grad U(x / scale) / scale`. The
+        cost per position is `O(n * d)`.
+
+        Parameters
+        ----------
+        x : array_like
+            Scaled position of shape `(d,)` or rows of positions of shape `(n_points, d)`.
+
+        Returns
+        -------
+        numpy.ndarray
+            Gradient with the shape of `x`.
+
+        Raises
+        ------
+        ValueError
+            If `x` has the wrong shape.
+        """
         x = position(x, self.dimension)
         logits = x @ self._scaled_design.T
         residuals = expit(logits) - self._y
@@ -43,7 +95,25 @@ class LogisticRegressionTarget:
         """Estimate the full scaled gradient using the specified observation rows.
 
         Multiply only the likelihood by n / batch size. All requested positions
-        use the same observations and receive one copy of the Gaussian prior.
+        use the same observations and receive one copy of the Gaussian prior. The
+        estimate is unbiased when the rows are a uniform random subset.
+
+        Parameters
+        ----------
+        x : array_like
+            Scaled position of shape `(d,)` or rows of positions of shape `(n_points, d)`.
+        indices : array_like of int
+            Nonempty vector of row indices into the data.
+
+        Returns
+        -------
+        numpy.ndarray
+            Gradient estimate with the shape of `x`.
+
+        Raises
+        ------
+        ValueError
+            If `x` has the wrong shape or an index is invalid.
         """
         x = position(x, self.dimension)
         idx = rows(indices, self.n_observations)
@@ -55,9 +125,32 @@ class LogisticRegressionTarget:
 
 
 class BayesianLogisticRegression:
-    """Bayesian binary logistic regression with a Gaussian prior."""
+    """Bayesian binary logistic regression with a Gaussian prior.
+
+    All coefficients, including any intercept, have independent zero-mean Gaussian
+    priors. The prior is validated when `fit` is called.
+
+    Parameters
+    ----------
+    prior_sd : float, default 1.0
+        Prior standard deviation of every coefficient.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from holmc import BayesianLogisticRegression, Langevin
+    >>> x = np.linspace(-2, 2, 40)
+    >>> X = np.column_stack([np.ones_like(x), x])
+    >>> y = np.random.default_rng(19).binomial(1, 1 / (1 + np.exp(-x)))
+    >>> fit = BayesianLogisticRegression().fit(
+    ...     X, y, sampler=Langevin(0.2, order=4), draws=500, warmup=200, seed=42
+    ... )
+    >>> fit.predict_proba([[1.0, -0.5], [1.0, 0.5]]).shape
+    (2, 2)
+    """
 
     def __init__(self, prior_sd=1.0):
+        """Store the prior standard deviation."""
         self.prior_sd = prior_sd
 
     def fit(
@@ -73,10 +166,42 @@ class BayesianLogisticRegression:
         initial_position=None,
         initial_positions=None,
     ):
-        """Fit an n-by-d design and length-n response. Include an intercept column if needed.
+        """Sample the posterior and return the draws.
 
-        Pass initial_position for a single chain or initial_positions for multiple
-        chains. Input positions and returned coefficient draws are in original units.
+        Parameters
+        ----------
+        X : array_like
+            Design matrix of shape `(n, d)`. Include an intercept column if needed.
+        y : array_like
+            Labels of shape `(n,)`, encoded as 0 and 1.
+        sampler : Langevin
+            Sampler settings.
+        draws : int
+            Number of draws to keep per chain.
+        warmup : int, default 0
+            Number of initial steps to discard per chain.
+        seed : int, optional
+            Seed for reproducible draws.
+        chains : int, optional
+            Number of independent chains. By default a single chain is run.
+        initial_position : array_like, optional
+            Starting coefficients of shape `(d,)` for a single chain. Use it only when
+            `chains` is omitted.
+        initial_positions : array_like, optional
+            Starting coefficients of shape `(chains, d)`. Use it only with `chains`.
+
+        Returns
+        -------
+        RegressionResult
+            Posterior draws in the original coefficient units.
+
+        Raises
+        ------
+        ValueError
+            If the data, prior or chain settings are invalid, or if the starting-point
+            argument does not match `chains`.
+        FloatingPointError
+            If a chain becomes nonfinite. Reduce the step size.
         """
         target = LogisticRegressionTarget(X, y, prior_sd=self.prior_sd)
         if chains is None:

@@ -1,8 +1,41 @@
+"""Convergence diagnostics for multiple chains, computed with ArviZ."""
+
 import numpy as np
 
 
 def chain_diagnostics(chain_draws):
-    """Return one value per coefficient for each convergence diagnostic."""
+    """Return one value per coefficient for each convergence diagnostic.
+
+    Parameters
+    ----------
+    chain_draws : array_like
+        Finite draws of shape `(chain, draw, coefficient)` with at least two chains and
+        four draws per chain.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        Arrays of shape `(coefficient,)` under these keys.
+
+        * `rhat`: rank-normalized R-hat. Values near one indicate agreement.
+        * `ess_bulk`: effective sample size for the center of the distribution.
+        * `ess_tail`: smaller of the effective sample sizes for the 5% and 95%
+          quantiles.
+        * `mcse_mean`: Monte Carlo standard error of the mean.
+
+    Raises
+    ------
+    ValueError
+        If the draws have the wrong shape, too few chains or draws, or nonfinite
+        entries.
+    ImportError
+        If the optional dependency `arviz-stats` is not installed.
+
+    Notes
+    -----
+    These diagnostics compare the chains with each other, not with the target. They
+    cannot detect the bias of a fixed step size.
+    """
     draws = np.asarray(chain_draws, dtype=float)
     if draws.ndim != 3 or draws.shape[2] == 0:
         raise ValueError("chain_draws must have shape (chain, draw, coefficient).")

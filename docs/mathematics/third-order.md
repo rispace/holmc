@@ -21,9 +21,12 @@ import numpy as np
 from holmc.kernels import make_kernel
 
 requests = []
+
+
 def gradient(x):
     requests.append(x.shape)
     return x
+
 
 step = make_kernel(3, 0.2).bind_gradient(gradient)
 rng = np.random.default_rng(7)

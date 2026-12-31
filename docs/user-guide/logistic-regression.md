@@ -11,11 +11,11 @@ from holmc import BayesianLogisticRegression, Langevin
 
 x = np.linspace(-2, 2, 40)
 X = np.column_stack([np.ones(len(x)), x])
-y = np.random.default_rng(17).binomial(1, expit(-0.3 + 1.5*x))
+y = np.random.default_rng(17).binomial(1, expit(-0.3 + 1.5 * x))
 fit = BayesianLogisticRegression(prior_sd=1.0).fit(
     X, y, sampler=Langevin(0.2, order=4), chains=4, warmup=2000, draws=4000, seed=42
 )
-new = np.array([[1., -1.], [1., 0.], [1., 1.]])
+new = np.array([[1.0, -1.0], [1.0, 0.0], [1.0, 1.0]])
 print(fit.predict_proba(new))
 probabilities = expit(fit.draws @ new.T)
 print(np.quantile(probabilities, [0.025, 0.975], axis=0))

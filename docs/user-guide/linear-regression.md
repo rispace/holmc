@@ -15,7 +15,7 @@ from holmc import BayesianLinearRegression, Langevin
 
 x = np.linspace(-2, 2, 40)
 X = np.column_stack([np.ones(len(x)), x])
-y = 0.8 + 1.4*x + np.random.default_rng(17).normal(0, 0.5, len(x))
+y = 0.8 + 1.4 * x + np.random.default_rng(17).normal(0, 0.5, len(x))
 sigma, tau = 0.5, 2.0
 fit = BayesianLinearRegression(noise_sd=sigma, prior_sd=tau).fit(
     X, y, sampler=Langevin(0.2, order=4), chains=4, draws=4000, warmup=1500, seed=42

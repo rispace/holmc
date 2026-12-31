@@ -18,8 +18,9 @@ from holmc import BayesianLogisticRegression, Langevin
 
 model = BayesianLogisticRegression(prior_sd=1.0)
 sampler = Langevin(step_size=0.1, order=4, friction=1.0)
-fit = model.fit([[1, -1], [1, 0], [1, 1]], [0, 0, 1],
-                sampler=sampler, warmup=500, draws=2000, seed=17)
+fit = model.fit(
+    [[1, -1], [1, 0], [1, 1]], [0, 0, 1], sampler=sampler, warmup=500, draws=2000, seed=17
+)
 print(fit.predict_proba([[1, 0.5]]))
 ```
 

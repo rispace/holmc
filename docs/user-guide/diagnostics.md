@@ -10,8 +10,14 @@ x = np.linspace(-1, 1, 30)
 X = np.column_stack([np.ones_like(x), x])
 y = x + np.random.default_rng(12).normal(size=len(x))
 fit = BayesianLinearRegression().fit(
-    X, y, sampler=Langevin(0.2, order=3), chains=4, draws=4000, warmup=1000,
-    initial_positions=[[-2, -2], [-2, 2], [2, -2], [2, 2]], seed=11
+    X,
+    y,
+    sampler=Langevin(0.2, order=3),
+    chains=4,
+    draws=4000,
+    warmup=1000,
+    initial_positions=[[-2, -2], [-2, 2], [2, -2], [2, 2]],
+    seed=11,
 )
 summary = fit.summary(include_diagnostics=True)
 for key in ("mean", "rhat", "ess_bulk", "ess_tail", "mcse_mean"):

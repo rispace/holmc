@@ -11,7 +11,10 @@ def chain_diagnostics(chain_draws):
     if not np.isfinite(draws).all():
         raise ValueError("chain_draws must contain only finite values.")
 
-    from arviz_stats.base import array_stats
+    try:
+        from arviz_stats.base import array_stats
+    except ImportError as exc:
+        raise ImportError("Install holmc[diagnostics] to compute chain diagnostics.") from exc
 
     axes = {"chain_axis": 0, "draw_axis": 1}
     return {

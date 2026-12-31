@@ -1,14 +1,44 @@
 [build-system]
-requires = ["hatchling>=1.26"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "holmc"
 version = "0.2.0.dev0"
-description = "Bayesian regression with higher-order Langevin Monte Carlo"
+description = "Bayesian linear and binary logistic regression with Langevin Monte Carlo of orders one to four"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["numpy","scipy"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "HOLMC contributors" }]
+keywords = ["Bayesian inference", "MCMC", "Langevin", "regression"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+diagnostics = ["arviz-stats>=0.6"]
+experiments = ["arviz-stats>=0.6", "matplotlib>=3.8", "pillow>=10"]
+notebooks = ["holmc[experiments]", "jupyterlab>=4", "ipykernel>=6"]
+dev = ["holmc[experiments]", "pytest>=8", "build>=1", "ruff>=0.9", "nbclient>=0.10", "nbformat>=5", "ipykernel>=6"]
+
+[project.scripts]
+holmc-experiments = "holmc.experiments.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/holmc"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/holmc", "tests", "docs", "notebooks", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
+exclude = ["**/__pycache__", "**/*.pyc", "**/.ipynb_checkpoints"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 96
+target-version = "py310"

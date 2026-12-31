@@ -1,68 +1,138 @@
-# Model and sampler interface
+# Model and sampler guide
 
-The model turns the data and priors into a posterior target. The sampler uses
-that target to move a position through parameter space. The same sampler can
-therefore work with either regression model, and each model can use any of the
-four Langevin orders.
+[Quickstart](../README.md) · [Experiment settings](experiments.md)
 
-## What a model supplies
+## Data and parameters
 
-After the model binds the data, it supplies an internal target with three
-members. Any Python object that supplies them can serve as the target.
+Both models use dense finite arrays `X` of shape `(n, d)` and `y` of shape
+`(n,)`. Each coefficient has prior $N(0,\tau^2)$ with
+$\tau=$ `prior_sd` (default 1). Supply an intercept column yourself.
+Standardize continuous predictors when their ranges differ substantially.
+Fit the preprocessing on training data and reuse those parameters for prediction.
 
-| Member | Meaning |
-| --- | --- |
-| `dimension` | Number of coefficients, including the intercept if present. |
-| `scale` | Positive scalar used to convert coefficients to sampler coordinates. |
-| `gradient(x)` | Gradient of the negative log posterior in sampler coordinates. Takes shape `(d,)` or `(n_points, d)` and returns the same shape. |
+* `BayesianLinearRegression(prior_sd=1., noise_sd=1.)` assumes continuous
+  responses with independent errors of known standard deviation $\sigma$.
+  The posterior precision is $Q=X^\top X/\sigma^2+I/\tau^2$.
+* `BayesianLogisticRegression(prior_sd=1.)` accepts binary responses. Its
+  class 1 probability at row $r$ is $\operatorname{sigmoid}(r^\top\theta)$.
 
-Rows in a batch are separate evaluation points. Orders 3 and 4 evaluate the
-gradient at more than one quadrature point during a transition. For a single
-chain, the sampler's state is shaped `(order, d)`. Those rows hold position
-and auxiliary velocities. The kernel determines which positions it passes to
-the gradient.
+Models provide `fit(X, y, *, sampler, draws, warmup=0, seed=None, chains=None,
+initial_position=None, initial_positions=None)`. Warmup simply discards transitions.
+There is no step adaptation or accept/reject stage. Omit `chains` for one chain
+with a length-$d$ starting vector. With `chains=c` use `initial_positions` of
+shape `(c, d)`. Missing starts default to zero. An integer seed produces
+independent child streams for multiple chains.
 
-## Where the scaling happens
+## Scaling and the two algorithms
 
-Let $U(\theta)$ be the negative log posterior in coefficient units. Following
-the draft implementation, the target works with $x=s\theta$, where $s$ is its
-scale. The chain rule gives
+The linear bound is $L=\lambda_{\max}(Q)$. Logistic regression uses
+$L=\tau^{-2}+\lambda_{\max}(X^\top X)/4$. The sampler holds
+$x=\sqrt L\,\theta$ and evaluates $f(x)=\nabla U(x/\sqrt L)/\sqrt L$
+for the negative log posterior $U$. The manuscript centers at
+$u=x-\sqrt L\,\theta^\star$. Translating the position and the gradient
+argument by this same constant leaves every velocity unchanged. The first
+column of the transport matrix preserves the position shift, so the public
+sampler can work directly with $x$ and return $x/\sqrt L$ without a mode solve.
+
+Each state $S$ is a $P$ by $d$ matrix whose first row is position. Subsequent rows
+are velocities. Write $t_{1,2}=\eta(1\mp1/\sqrt3)/2$ and form the two rows
+$G_i=f(x+t_i v_1)$. The code in [the transition module](../src/holmc/_transitions.py)
+constructs the transport and gradient weights with matrix exponentials. A
+16-node Gauss–Legendre integral and QR factorization give the shared noise factor
+$D_P$. At each step $E$ contains independent standard normal entries.
+
+### Order three
+
+Use two velocities. Evaluate $G$ once at the pair of nodes and finish with
 
 $$
-\nabla_x U(x/s)=s^{-1}\nabla_\theta U(x/s).
+S^+=R_3S+W_{3,2}G+D_3E.
 $$
 
-The model computes that gradient. The sampling loop multiplies the initial
-coefficient vector by $s$ and divides each retained position by $s$. The
-transition kernel receives the gradient callable and works entirely in scaled
-coordinates. The loop does these conversions once per initial or saved
-position. This scaling is separate from any preprocessing of the predictors.
+The second velocity contributes through $R_3S$. There is no refined pair.
 
-## First model to implement
+### Order four
 
-Use Gaussian linear regression with independent zero-mean Gaussian priors and
-known observation noise. Let $Q$ be the posterior precision and $b$ the linear
-term you computed in the posterior-parameters exercise.
+Use three velocities. In the centered linear model take $p=Qu/L$ and
+$q=Qv_1/L$. The uncentered code uses the equivalent affine gradient through
+both nodes. For logistic regression, interpolate the gradients with
+$q=(G_2-G_1)/(t_2-t_1)$ and $p=G_1-t_1q$. For both models evaluate
 
 $$
-U(\theta)=\tfrac12\theta^\top Q\theta-b^\top\theta+\text{constant}.
+T_i=x+t_i v_1+\tfrac{t_i^2}{2}(\gamma v_2-p)
++\tfrac{t_i^3}{6}\{\gamma^2(v_3-v_1)-q\},\qquad H_i=f(T_i).
 $$
 
-Set $s=\sqrt{\lambda_{\max}(Q)}$. The scaled gradient is
-$Qx/s^2-b/s$. For NumPy inputs with coefficients along the last axis, the
-formula `x @ (precision / scale**2) - linear_term / scale` works for a vector
-and for a batch because the precision is symmetric. Computing the gradient
-needs no posterior covariance.
+Then finish with
 
-The three-observation exercise gives $Q=diag(4,3)$, $b=(3,4)$
-and $s=2$. Use these values to check the first implementation.
+$$
+S^+=R_4S+W_{4,2}G+W_{4,3}H+D_4E.
+$$
 
-| Scaled position | Expected gradient |
-| --- | --- |
-| `[0, 0]` | `[-1.5, -2]` |
-| `[2, 4]` | `[0.5, 1]` |
-| `[[0, 0], [2, 4]]` | `[[-1.5, -2], [0.5, 1]]` |
-| `[1.5, 8/3]` | `[0, 0]` up to rounding, since this is the scaled posterior mean |
+[The algorithm tests](../tests/test_paper.py) check both centered formulas,
+the closed-form force weights and the noise covariance across the paper grid.
 
-The first implementation belongs in `src/holmc/linear.py`. The target
-interface stays internal while we connect the first model and sampler.
+## Stochastic gradients
+
+Set `batch_size=b` on `Langevin` for any order. The default `None` and $b=n$
+use the same full gradient and random stream. For $1\le b<n$ each gradient
+round draws a uniform subset $B$ of size $b$ without replacement. For
+per-observation negative log likelihood $\ell_i$, the estimate is
+
+$$
+\widehat f(x)=\frac{1}{\sqrt L}
+\left(\frac{n}{b}\sum_{i\in B}\nabla\ell_i(\theta)
++\frac{\theta}{\tau^2}\right).
+$$
+
+Both nodes in one round share a subset. Order four samples again for the
+refined pair. At a fixed point this estimate is unbiased. Its extra noise
+can change the stationary distribution. Compare smaller steps, larger batches
+and several seeds with a full-data run. The manuscript studies full gradients.
+
+Both models hold the design in memory and use a full Gram matrix for scaling.
+A linear full gradient costs $O(d^2)$ after setup. A logistic full gradient
+costs $O(nd)$. A sampled gradient costs $O(bd)$. Mini-batching can be slower for
+linear regression with small $d$. This is an in-memory implementation.
+
+## Results and diagnostics
+
+`RegressionResult.summary(credible_mass=0.95)` returns means, sample standard
+deviations, medians and equal-tail limits. With `include_diagnostics=True` the
+diagnostics extra requires at least two chains and four retained draws each.
+Use much longer chains for inference. Inspect R-hat, bulk and tail ESS and
+mean MCSE together, then repeat at a smaller step to check discretization bias.
+
+`predict` gives the posterior mean response or class 1 probability.
+`predict_proba` returns both logistic probabilities. The posterior predictive
+method simulates one outcome per pooled draw and new row, adding Gaussian
+noise or drawing a Bernoulli label. Prediction arrays can be large. Process
+new rows in chunks if needed.
+
+## Custom targets
+
+The built-in targets are available as `LinearRegressionTarget` and
+`LogisticRegressionTarget`. A custom target needs a positive integer
+`dimension`, a positive `scale` and a scaled `gradient` preserving both
+`(d,)` and `(2, d)` input shapes. Here is a standard Gaussian example.
+
+```python
+from holmc import Langevin
+
+
+class StandardNormal:
+    dimension = 3
+    scale = 1.0
+
+    def gradient(self, x):
+        return x
+
+
+draws = Langevin(0.2, order=3).sample(StandardNormal(), draws=500, warmup=100, seed=7)
+assert draws.shape == (500, 3)
+```
+
+For stochastic sampling also implement `n_observations` and
+`batch_gradient(x, indices)` with the appropriate likelihood weighting and prior.
+The sampler passes one index array per round. Custom targets control their
+own mathematical assumptions and scaling.

@@ -1,1 +1,14 @@
-temp/*
+temp/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.DS_Store
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+paper-runs/

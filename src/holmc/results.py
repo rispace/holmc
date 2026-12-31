@@ -18,8 +18,7 @@ class RegressionResult:
         draws = np.asarray(draws, dtype=float)
         if draws.ndim not in (2, 3) or min(draws.shape) == 0:
             raise ValueError(
-                "draws must have shape (draw, coefficient) "
-                "or (chain, draw, coefficient)."
+                "draws must have shape (draw, coefficient) or (chain, draw, coefficient)."
             )
         if not np.isfinite(draws).all():
             raise ValueError("draws must contain only finite values.")
@@ -74,7 +73,6 @@ class RegressionResult:
         return linear_predictor + rng.normal(
             loc=0.0, scale=noise_sd, size=linear_predictor.shape
         )
-
 
     def summary(self, *, credible_mass=0.95, include_diagnostics=False):
         """Return a dictionary with one value per coefficient in each column."""

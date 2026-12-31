@@ -27,9 +27,7 @@ def test_first_retained_draw_matches_two_kernel_steps(order):
 
     if order == 1:
         for _ in range(2):
-            position = ula_step(
-                position, target.gradient, h, rng.standard_normal(d)
-            )
+            position = ula_step(position, target.gradient, h, rng.standard_normal(d))
     elif order == 2:
         step = make_klmc_step(h)
         velocity = np.zeros(d)
